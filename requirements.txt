@@ -1,1 +1,4 @@
-
+Flask==3.0.3
+numpy==1.26.4
+gunicorn==22.0.0
+imageio-ffmpeg==0.5.1
