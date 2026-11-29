@@ -11,6 +11,7 @@ import uuid
 from flask import Flask, jsonify, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
+from ffutil import CANCEL, kill_all
 from pipeline import run_pipeline
 
 app = Flask(__name__, static_folder="static")
@@ -114,7 +115,8 @@ def create_job():
         os.makedirs(os.path.join(job_dir(jid), "clips"), exist_ok=True)
         JOBS[jid] = {"state": "uploading", "percent": 0, "message": "Waiting for files",
                      "log": [], "error": "", "result": None, "touched": time.time(),
-                     "clips": 0, "has_reference": False, "has_music": False, "next_clip": 0}
+                     "clips": 0, "has_reference": False, "has_music": False, "next_clip": 0,
+                     "cancelled": False}
     return jsonify({"id": jid})
 
 
@@ -177,6 +179,11 @@ def _worker(jid, options):
                 job["log"] = (job["log"] + [msg])[-40:]
 
     with RENDER_SLOT:
+        if job.get("cancelled"):
+            with LOCK:
+                job.update(state="error", message="Cancelled", error="Cancelled by a newer edit.")
+            return
+        CANCEL.clear()
         with LOCK:
             job.update(state="running", percent=1, message="Starting", error="", result=None)
         try:
@@ -205,7 +212,13 @@ def start(jid):
         return jsonify({"error": "Upload at least one raw clip."}), 400
     options = clean_options(request.get_json(silent=True))
     with LOCK:
-        job.update(state="queued", percent=0, message="Waiting for a free slot", log=[], error="", result=None)
+        # A new edit cancels any older queued or stuck edit.
+        for other_id, other in JOBS.items():
+            if other_id != jid and other["state"] in ("queued", "running"):
+                other["cancelled"] = True
+        job.update(state="queued", percent=0, message="Waiting for a free slot",
+                   log=[], error="", result=None, cancelled=False)
+    kill_all()
     threading.Thread(target=_worker, args=(jid, options), daemon=True).start()
     return jsonify({"ok": True})
 
