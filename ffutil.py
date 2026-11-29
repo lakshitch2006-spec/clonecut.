@@ -2,7 +2,6 @@
 import re
 import shutil
 import subprocess
-import threading
 
 import numpy as np
 
@@ -11,22 +10,6 @@ ANALYSIS_FPS = 15
 AW, AH = 160, 96
 
 _FFMPEG = None
-
-# Used to stop a stuck or old edit.
-CANCEL = threading.Event()
-_LIVE = set()
-_LIVE_LOCK = threading.Lock()
-
-
-def kill_all():
-    """Stop every running ffmpeg and tell the running job to quit."""
-    CANCEL.set()
-    with _LIVE_LOCK:
-        for p in list(_LIVE):
-            try:
-                p.kill()
-            except Exception:
-                pass
 
 
 def ffmpeg_exe():
@@ -42,25 +25,11 @@ def ffmpeg_exe():
     return exe
 
 
-def run_ffmpeg(args, timeout=600):
+def run_ffmpeg(args, timeout=1200):
     cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y"] + list(args)
-    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    with _LIVE_LOCK:
-        _LIVE.add(p)
-    try:
-        try:
-            _, err = p.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.communicate()
-            raise RuntimeError("ffmpeg took too long and was stopped")
-    finally:
-        with _LIVE_LOCK:
-            _LIVE.discard(p)
-    if CANCEL.is_set():
-        raise RuntimeError("Cancelled")
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0:
-        raise RuntimeError("ffmpeg failed: " + (err or "")[-1200:])
+        raise RuntimeError("ffmpeg failed: " + (p.stderr or "")[-1200:])
 
 
 def probe(path):
@@ -108,20 +77,14 @@ def stream_frames(path, fps=ANALYSIS_FPS, w=AW, h=AH, start=0.0, duration=None):
     args += ["-an", "-vf", f"fps={fps},scale={w}:{h}:flags=bilinear",
              "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    with _LIVE_LOCK:
-        _LIVE.add(proc)
     size = w * h * 3
     try:
         while True:
-            if CANCEL.is_set():
-                raise RuntimeError("Cancelled")
             buf = proc.stdout.read(size)
             if len(buf) < size:
                 break
             yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
     finally:
-        with _LIVE_LOCK:
-            _LIVE.discard(proc)
         try:
             proc.stdout.close()
         except Exception:
@@ -171,3 +134,19 @@ def detect_cuts(diffs, hdiffs, fps=ANALYSIS_FPS, min_shot=0.30, sensitivity=1.0)
                 cuts.append(i)
                 last = i
     return cuts
+
+
+def extract_audio_wav(path, out_path, sr=16000):
+    """Mono 16-bit PCM wav at `sr` Hz - the format the caption recognizer wants."""
+    run_ffmpeg(["-i", path, "-vn", "-ac", "1", "-ar", str(sr), "-f", "wav", out_path])
+
+
+def synth_whoosh(out_path, duration=0.35):
+    """A short transition whoosh, synthesised from scratch (no sound file needed):
+    filtered pink noise with a fade in/out envelope.
+    """
+    af = (f"highpass=f=300,lowpass=f=5000,"
+          f"afade=t=in:d=0.04,afade=t=out:st={max(0.0, duration - 0.08):.3f}:d=0.08,"
+          f"volume=0.55")
+    run_ffmpeg(["-f", "lavfi", "-i", f"anoisesrc=d={duration}:c=pink:a=0.9",
+                "-af", af, "-ar", "44100", "-ac", "1", out_path])
