@@ -2,6 +2,7 @@
 import re
 import shutil
 import subprocess
+import threading
 
 import numpy as np
 
@@ -10,6 +11,22 @@ ANALYSIS_FPS = 15
 AW, AH = 160, 96
 
 _FFMPEG = None
+
+# Used to stop a stuck or old edit.
+CANCEL = threading.Event()
+_LIVE = set()
+_LIVE_LOCK = threading.Lock()
+
+
+def kill_all():
+    """Stop every running ffmpeg and tell the running job to quit."""
+    CANCEL.set()
+    with _LIVE_LOCK:
+        for p in list(_LIVE):
+            try:
+                p.kill()
+            except Exception:
+                pass
 
 
 def ffmpeg_exe():
@@ -25,11 +42,25 @@ def ffmpeg_exe():
     return exe
 
 
-def run_ffmpeg(args, timeout=1200):
+def run_ffmpeg(args, timeout=600):
     cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y"] + list(args)
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    with _LIVE_LOCK:
+        _LIVE.add(p)
+    try:
+        try:
+            _, err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            raise RuntimeError("ffmpeg took too long and was stopped")
+    finally:
+        with _LIVE_LOCK:
+            _LIVE.discard(p)
+    if CANCEL.is_set():
+        raise RuntimeError("Cancelled")
     if p.returncode != 0:
-        raise RuntimeError("ffmpeg failed: " + (p.stderr or "")[-1200:])
+        raise RuntimeError("ffmpeg failed: " + (err or "")[-1200:])
 
 
 def probe(path):
@@ -77,14 +108,20 @@ def stream_frames(path, fps=ANALYSIS_FPS, w=AW, h=AH, start=0.0, duration=None):
     args += ["-an", "-vf", f"fps={fps},scale={w}:{h}:flags=bilinear",
              "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    with _LIVE_LOCK:
+        _LIVE.add(proc)
     size = w * h * 3
     try:
         while True:
+            if CANCEL.is_set():
+                raise RuntimeError("Cancelled")
             buf = proc.stdout.read(size)
             if len(buf) < size:
                 break
             yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
     finally:
+        with _LIVE_LOCK:
+            _LIVE.discard(proc)
         try:
             proc.stdout.close()
         except Exception:
