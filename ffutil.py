@@ -2,6 +2,7 @@
 import re
 import shutil
 import subprocess
+import threading
 
 import numpy as np
 
@@ -10,6 +11,10 @@ ANALYSIS_FPS = 15
 AW, AH = 160, 96
 
 _FFMPEG = None
+
+# Set by app.py when a newer edit should take over from a stuck older one.
+# Cleared at the start of every new job.
+CANCEL = threading.Event()
 
 
 def ffmpeg_exe():
@@ -23,6 +28,21 @@ def ffmpeg_exe():
         exe = imageio_ffmpeg.get_ffmpeg_exe()
     _FFMPEG = exe
     return exe
+
+
+def kill_all():
+    """Kill any ffmpeg processes left over from a previous job, so a new edit
+    starts with a clean slate.
+
+    Matches the exact process name "ffmpeg" (no -f / full-command-line
+    matching). Matching the full command line would also match this very
+    pkill call - its own argument list contains the word "ffmpeg" - and kill
+    itself before it finishes, which is why this uses -x instead.
+    """
+    try:
+        subprocess.run(["pkill", "-9", "-x", "ffmpeg"], capture_output=True, timeout=5)
+    except Exception:
+        pass
 
 
 def run_ffmpeg(args, timeout=1200):
