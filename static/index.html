@@ -98,6 +98,14 @@
       <select id="punch"><option value="auto">Auto</option><option value="on">Always</option><option value="off">Never</option></select></div>
     <div class="row"><label for="cuts">Cut detection</label>
       <select id="cuts"><option value="normal">Normal</option><option value="more">Find more cuts</option><option value="fewer">Find fewer cuts</option></select></div>
+    <div class="row"><label for="transitions">Transitions</label>
+      <select id="transitions"><option value="off">Hard cuts (matches reference)</option><option value="subtle">Subtle crossfades</option><option value="full">Full (crossfades + whoosh)</option></select></div>
+    <div class="row"><label for="broll">B-roll cutaways</label>
+      <select id="broll"><option value="off">Off</option><option value="on">On</option></select></div>
+    <div class="row"><label for="captions">Captions</label>
+      <select id="captions"><option value="off">Off</option><option value="auto">Auto (if speech found)</option><option value="on">Always try</option></select></div>
+    <div class="row"><label for="smartcrop">Smart face crop</label>
+      <select id="smartcrop"><option value="on">On</option><option value="off">Off</option></select></div>
   </details>
 
   <button class="go" id="go" disabled>Create my edit</button>
@@ -207,7 +215,9 @@
   function options() {
     return {
       quality: $("quality").value, look_strength: parseInt($("look").value, 10) / 100,
-      audio: $("audio").value, punch: $("punch").value, cuts: $("cuts").value
+      audio: $("audio").value, punch: $("punch").value, cuts: $("cuts").value,
+      transitions: $("transitions").value, broll: $("broll").value,
+      captions: $("captions").value, smart_crop: $("smartcrop").value
     };
   }
 
@@ -258,7 +268,8 @@
       var span = document.createElement("span");
       span.style.flexGrow = sh.dur; span.style.flexBasis = "0";
       span.style.background = "var(" + COLORS[sh.clip % COLORS.length] + ")";
-      span.title = "Shot of " + sh.dur + "s from " + names[sh.clip];
+      span.style.opacity = sh.broll ? "0.6" : "1";
+      span.title = (sh.broll ? "B-roll - " : "") + "Shot of " + sh.dur + "s from " + names[sh.clip];
       strip.appendChild(span);
       used[sh.clip] = true;
     });
