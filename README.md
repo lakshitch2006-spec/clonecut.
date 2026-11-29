@@ -1,2 +1,0 @@
-# clonecut.
-new
