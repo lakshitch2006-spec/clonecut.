@@ -67,6 +67,10 @@ def clean_options(o):
         "audio": o.get("audio") if o.get("audio") in ("reference", "none") else "reference",
         "punch": o.get("punch") if o.get("punch") in ("auto", "on", "off") else "auto",
         "cuts": o.get("cuts") if o.get("cuts") in ("normal", "more", "fewer") else "normal",
+        "transitions": o.get("transitions") if o.get("transitions") in ("off", "subtle", "full") else "off",
+        "broll": o.get("broll") if o.get("broll") in ("on", "off") else "off",
+        "captions": o.get("captions") if o.get("captions") in ("off", "auto", "on") else "off",
+        "smart_crop": o.get("smart_crop") != "off",
     }
 
 
